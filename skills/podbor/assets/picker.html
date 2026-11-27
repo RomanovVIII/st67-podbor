@@ -1,0 +1,157 @@
+<div id="podbor-__SCOPE__">
+  <header><h2></h2><span class="text-small text-muted" data-version></span></header>
+  <nav class="viz-row"></nav>
+  <section data-panel></section>
+  <hr>
+  <div class="viz-row"><button type="button" class="btn" data-back></button><button type="button" class="btn btn-primary" data-next></button><span data-count aria-live="polite"></span></div>
+  <label class="form-label" data-copy hidden><span></span><textarea class="form-control" rows="6" readonly></textarea></label>
+  <script type="application/json" data-catalog>__CATALOG__</script>
+</div>
+<style>
+#podbor-__SCOPE__ {display:grid;gap:var(--font-size-base,1rem)}
+#podbor-__SCOPE__ [data-panel],#podbor-__SCOPE__ fieldset {display:grid;gap:calc(var(--font-size-base,1rem)*.65);min-width:0}
+#podbor-__SCOPE__ fieldset {border:0;margin:0;padding:0}
+#podbor-__SCOPE__ legend {margin-bottom:calc(var(--font-size-base,1rem)*.35)}
+#podbor-__SCOPE__ .option-text {display:grid}
+#podbor-__SCOPE__ [hidden] {display:none}
+#podbor-__SCOPE__ {overflow-wrap:anywhere}
+</style>
+<script>
+(() => {
+  const scope = "__SCOPE__";
+  const root = document.getElementById("podbor-" + scope);
+  const get = selector => root.querySelector(selector);
+  const catalog = JSON.parse(get("[data-catalog]").textContent);
+  const ui = catalog.ui, sections = catalog.sections, review = sections.length;
+  const panel = get("[data-panel]"), nav = get("nav"), back = get("[data-back]"), next = get("[data-next]");
+  const copy = get("[data-copy]"), count = get("[data-count]");
+  const chosen = new Set();
+  let step = 0, notes = "";
+  root.lang = catalog.language;
+  get("h2").textContent = catalog.system;
+  get("[data-version]").textContent = catalog.version;
+  copy.querySelector("span").textContent = ui.copy;
+  nav.setAttribute("aria-label",catalog.system);
+  function element(tag, text, cls) {
+    const node = document.createElement(tag);
+    if (text !== undefined) node.textContent = text;
+    if (cls) node.className = cls;
+    return node;
+  }
+  function button(label, act, cls = "btn") {
+    const b = element("button", label, cls);
+    b.type = "button"; b.onclick = act; return b;
+  }
+  function lines() {
+    const result = [];
+    for (const s of sections) for (const g of s.groups) {
+      const selected = g.options.filter(o => chosen.has(o.id)).map(o => o.title);
+      if (selected.length) result.push(s.title + " / " + g.title + " — " + selected.join(", "));
+    }
+    return result;
+  }
+  function message() {
+    return [ui.request, catalog.system + " · " + catalog.version, ...lines(), notes && ui.notes + " — " + notes].filter(Boolean).join(String.fromCharCode(10));
+  }
+  function save() {
+    const privateContent = {scope, ids:[...chosen], step, notes};
+    const snapshot = {privateContent, modelContent:{selection:message()}};
+    const size = () => new TextEncoder().encode(JSON.stringify(snapshot)).length;
+    if (size() > 15800) snapshot.modelContent = null;
+    if (size() <= 15800) window.openai?.setWidgetState?.(snapshot)?.catch(() => {});
+  }
+  function restore(state) {
+    const saved = state?.privateContent;
+    if (saved?.scope !== scope || !Array.isArray(saved.ids)) return;
+    const ids = new Set(saved.ids);
+    chosen.clear();
+    for (const s of sections) for (const g of s.groups) for (const o of g.options) {
+      if (ids.has(o.id)) {
+        chosen.add(o.id);
+        if (g.mode === "one") break;
+      }
+    }
+    step = Number.isInteger(saved.step) ? Math.min(review, Math.max(0,saved.step)) : 0;
+    notes = typeof saved.notes === "string" ? saved.notes.slice(0,800) : "";
+    render();
+  }
+  function refresh() {
+    count.textContent = ui.count.replace("{n}",chosen.size);
+    next.disabled = step === review && !chosen.size && !notes.trim();
+    copy.hidden = true;
+    [...nav.children].forEach((b,i) => {
+      b.setAttribute("aria-pressed",String(i === step));
+      const total = sections[i]?.groups.reduce((n,g) => n + g.options.filter(o=>chosen.has(o.id)).length,0);
+      b.textContent = (sections[i]?.title ?? ui.review) + (total ? " · " + total : "");
+    });
+  }
+  function go(to) { step = to; render(); save(); }
+  function groupOptions(group, index) {
+    const field = element("fieldset");
+    field.append(element("legend",group.title));
+    const single = group.mode === "one";
+    for (const o of group.options) {
+      const label = element("label",undefined,"form-check");
+      const input = element("input",undefined,"form-check-input");
+      input.type = single ? "radio" : "checkbox";
+      input.name = scope + "-" + step + "-" + index;
+      input.checked = chosen.has(o.id);
+      input.onchange = () => {
+        if (single) group.options.forEach(item => chosen.delete(item.id));
+        if (input.checked) chosen.add(o.id); else chosen.delete(o.id);
+        refresh(); save();
+      };
+      const span = element("span",undefined,"form-check-label option-text");
+      span.append(element("span",o.title),element("span",o.detail,"text-small text-muted"));
+      label.append(input,span); field.append(label);
+    }
+    if (single) field.append(button(ui.clear,() => {
+      group.options.forEach(o => chosen.delete(o.id));
+      field.querySelectorAll("input").forEach(input => {input.checked=false;});
+      refresh(); save();
+    },"btn btn-ghost"));
+    return field;
+  }
+  function render() {
+    panel.replaceChildren();
+    panel.append(element("h3",sections[step]?.title ?? ui.review));
+    if (step < review) sections[step].groups.forEach((g,i) => panel.append(groupOptions(g,i)));
+    else {
+      const list = element("ul");
+      lines().forEach(line => list.append(element("li",line)));
+      panel.append(list.children.length ? list : element("p",ui.empty));
+      const label = element("label",ui.notes,"form-label");
+      const input = element("textarea",undefined,"form-control"); input.rows=3; input.maxLength=800; input.value=notes;
+      input.oninput = () => {notes=input.value; refresh(); save();};
+      label.append(input); panel.append(label);
+    }
+    back.disabled = step === 0; back.textContent = ui.back;
+    next.textContent = step === review ? ui.send : step === review-1 ? ui.review : ui.next;
+    refresh();
+  }
+  [...sections.map(s=>s.title),ui.review].forEach((s,i) => nav.append(button(s,()=>go(i))));
+  back.onclick = () => go(step-1);
+  next.onclick = async () => {
+    if (step < review) {go(step+1);return;}
+    const prompt = message();
+    if (typeof window.openai?.sendFollowUpMessage === "function") {
+      next.disabled=true;
+      try { await window.openai.sendFollowUpMessage({title:ui.send,prompt}); return; }
+      catch { /* Manual handoff remains available when the host rejects submission. */ }
+      finally {next.disabled=false;}
+    }
+    copy.hidden=false;
+    const area=copy.querySelector("textarea"); area.value=prompt; area.select();
+  };
+  render(); restore(window.openai?.widgetState);
+  window.addEventListener("openai:set_globals",event=>{
+    const state=event.detail?.globals?.widgetState;
+    if(state?.privateContent?.scope!==scope)return;
+    const saved=state.privateContent;
+    // A host echo of our optimistic update must not detach the active text input.
+    if(saved.step===step && saved.notes===notes && Array.isArray(saved.ids) &&
+       saved.ids.length===chosen.size && saved.ids.every(id=>chosen.has(id)))return;
+    restore(state);
+  });
+})();
+</script>

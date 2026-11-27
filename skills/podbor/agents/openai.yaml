@@ -1,0 +1,4 @@
+interface:
+  display_name: "Подбор комплектации"
+  short_description: "Choose capabilities and turn them into a configuration plan"
+  default_prompt: "Сделай подбор комплектации через $podbor."
